@@ -33,6 +33,31 @@ Sources:
               https://github.com/psf/requests/commit/2ed84f55b22f19a1e1e8eea2e50963dce62052d3
 ```
 
+## Web UI (localhost)
+
+```bash
+gitrag serve              # then open http://localhost:8765
+gitrag serve --open --port 9000
+```
+
+Paste a GitHub link and press **Load**. The first load clones and indexes the repository, with live
+progress; repositories already indexed open instantly, and **Fetch new commits** pulls in anything
+newer. Then chat:
+
+* Every answer shows a status badge (verified / partial / not found), statements with commit chips
+  linking to GitHub, what the history *doesn't* document, a Sources list (SHA, timestamps, author,
+  subject, files), the verified quote behind each statement, and any statements that were removed.
+* Follow-ups such as "why was it changed?" are first rewritten into a standalone question, shown as
+  "Interpreted as: ...". The answer is still built only from freshly retrieved evidence, never from
+  earlier answers.
+* Untick **Use Claude** for retrieval-only mode: matching commits copied word for word, no AI.
+
+The server binds to `127.0.0.1` by default. It rejects requests from other websites (custom header,
+same-origin check) and requests whose Host header isn't localhost (DNS rebinding), and it serves a
+strict Content-Security-Policy. Repository text is always rendered as plain text, never as HTML. Don't
+run it with `--host 0.0.0.0` on an untrusted network: anyone who can reach it would be using your API
+key.
+
 ## How it works
 
 ```
@@ -144,6 +169,7 @@ print(res.to_json())
 
 Claude requests use streaming, adaptive thinking, structured outputs, and server-side refusal
 fallbacks (`fallbacks="default"`). Each question costs three requests: plan, answer, and fact-check.
+A follow-up question in the web chat adds a fourth (rewriting it as a standalone question).
 
 ## Development
 

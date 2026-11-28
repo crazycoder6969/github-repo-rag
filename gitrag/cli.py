@@ -5,9 +5,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from .fetch import RepoAccessError
-from .gitcmd import GitError
-from .urls import InvalidRepoURL
+from .errors import describe_error
 
 
 def _progress(quiet: bool):
@@ -87,6 +85,12 @@ def cmd_info(args) -> int:
     return 0
 
 
+def cmd_serve(args) -> int:
+    from .web import serve
+    serve(host=args.host, port=args.port, data_dir=args.data_dir, model=args.model, open_browser=args.open)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="gitrag", description="Source-cited answers about a public GitHub "
                                 "repository's commit history.")
@@ -128,6 +132,14 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--path", help="Only this file.")
     s.set_defaults(func=cmd_show)
 
+    s = sub.add_parser("serve", help="Start the local web UI (paste a GitHub link, then chat).")
+    s.add_argument("--host", default="127.0.0.1", help="Interface to bind (default: 127.0.0.1, local only).")
+    s.add_argument("--port", type=int, default=8765)
+    s.add_argument("--data-dir", help="Where clones and indexes are stored (default: $GITRAG_HOME or ~/.cache/gitrag).")
+    s.add_argument("--model", help="Claude model ID (default: $GITRAG_MODEL or claude-opus-5-5).")
+    s.add_argument("--open", action="store_true", help="Open the page in your browser.")
+    s.set_defaults(func=cmd_serve)
+
     s = sub.add_parser("info", parents=[common], help="Summary of the indexed repository.")
     s.add_argument("url")
     s.set_defaults(func=cmd_info)
@@ -138,35 +150,14 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         return args.func(args)
-    except (InvalidRepoURL, RepoAccessError, KeyError, ValueError) as e:
-        print(f"error: {e.args[0] if e.args else e}", file=sys.stderr)
-        return 2
-    except GitError as e:
-        print(f"git error: {e}", file=sys.stderr)
-        return 2
     except KeyboardInterrupt:
         return 130
-    except Exception as e:  # API errors: give a clear message instead of a traceback
-        try:
-            import anthropic
-        except ImportError:
-            raise e
-        if isinstance(e, anthropic.AuthenticationError):
-            print("error: Claude API credentials are missing or invalid. Set ANTHROPIC_API_KEY (or run "
-                  "`ant auth login`), or use --no-llm.", file=sys.stderr)
-        elif isinstance(e, anthropic.RateLimitError):
-            print("error: rate limited by the Claude API; retry later.", file=sys.stderr)
-        elif isinstance(e, anthropic.APIStatusError):
-            print(f"error: Claude API returned {e.status_code}: {e.message}", file=sys.stderr)
-        elif isinstance(e, anthropic.APIConnectionError):
-            print("error: could not reach the Claude API.", file=sys.stderr)
-        else:
-            from .llm import LLMError
-            if isinstance(e, LLMError):
-                print(f"error: {e}", file=sys.stderr)
-            else:
-                raise
-        return 1
+    except Exception as e:
+        msg = describe_error(e)
+        if msg is None:
+            raise
+        print(f"error: {msg}", file=sys.stderr)
+        return 1 if not isinstance(e, (KeyError, ValueError)) else 2
 
 
 if __name__ == "__main__":

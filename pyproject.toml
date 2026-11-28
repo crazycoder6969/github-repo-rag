@@ -19,6 +19,9 @@ gitrag = "gitrag.cli:main"
 [tool.setuptools.packages.find]
 include = ["gitrag*"]
 
+[tool.setuptools.package-data]
+"gitrag.web" = ["static/*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = ["network: needs anonymous access to github.com (deselected by default)"]

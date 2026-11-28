@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>gitrag · Repo History Chat</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="2.2"/><circle cx="6" cy="19" r="2.2"/><circle cx="18" cy="9" r="2.2"/><path d="M6 7.2v9.6M18 11.2c0 3.5-4 4-9.6 6.4"/></svg>
+      <div>
+        <div class="brand-name">gitrag</div>
+        <div class="brand-sub">Verified answers from commit history</div>
+      </div>
+    </div>
+
+    <form id="load-form" class="card" autocomplete="off">
+      <label class="label" for="repo-url">Public GitHub repository</label>
+      <div class="row">
+        <input id="repo-url" type="text" placeholder="https://github.com/owner/repo" spellcheck="false" required>
+        <button type="submit" id="load-btn" class="primary">Load</button>
+      </div>
+      <label class="check"><input type="checkbox" id="all-branches"> Index all branches (default: the default branch only)</label>
+      <div id="load-status" class="load-status" hidden>
+        <div class="progress"><span></span></div>
+        <ol id="load-log" class="log"></ol>
+      </div>
+      <p id="load-error" class="error-text" hidden></p>
+    </form>
+
+    <section id="repo-card" class="card repo-card" hidden></section>
+
+    <section class="card">
+      <h2 class="label">Answer mode</h2>
+      <label class="check"><input type="checkbox" id="use-llm" checked> Use Claude (cited, verified answers)</label>
+      <label class="check"><input type="checkbox" id="judge" checked> Fact-check pass</label>
+      <p class="hint">With Claude off, gitrag only lists the matching commits word for word. Nothing is generated.</p>
+    </section>
+
+    <section class="card" id="recent-card" hidden>
+      <h2 class="label">Indexed repositories</h2>
+      <ul id="recent" class="recent"></ul>
+    </section>
+  </aside>
+
+  <main class="chat">
+    <header class="chat-head">
+      <div>
+        <h1 id="chat-title">No repository loaded</h1>
+        <div id="chat-sub" class="muted">Paste a GitHub link on the left to begin.</div>
+      </div>
+      <button id="new-chat" class="ghost" type="button" hidden>New chat</button>
+    </header>
+
+    <div id="thread" class="thread" aria-live="polite">
+      <div id="empty" class="empty">
+        <h2>Ask about any public repository's history</h2>
+        <p>gitrag clones the full commit history, indexes every message and diff, and answers with
+          commit SHAs, timestamps and file paths. Any statement it can't trace to a specific commit is removed.</p>
+        <ul>
+          <li>"Why was this dependency replaced?"</li>
+          <li>"What changed in src/app.py during 2023?"</li>
+          <li>"When was <code>parse_config</code> introduced?"</li>
+          <li>"What went into release v2.0.0?"</li>
+        </ul>
+      </div>
+    </div>
+
+    <div id="suggestions" class="suggestions" hidden></div>
+
+    <form id="ask-form" class="composer">
+      <textarea id="question" rows="1" placeholder="Load a repository to start asking…" disabled></textarea>
+      <button type="submit" id="ask-btn" class="primary" disabled>Ask</button>
+    </form>
+  </main>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>

@@ -131,8 +131,11 @@ class RepoRAG:
         say(f"Fetching full history of {self.repo.web_url} (anonymous, read-only)...")
         fresh = clone_or_update(self._remote, self.git_dir)
         say("Cloned." if fresh else "Fetched updates.")
-        return self.index.build(self.git_dir, all_branches=self.all_branches, limits=self.limits,
-                                force_rebuild=force_rebuild, progress=say)
+        stats = self.index.build(self.git_dir, all_branches=self.all_branches, limits=self.limits,
+                                 force_rebuild=force_rebuild, progress=say)
+        self.index.set_meta("repo_slug", self.repo.slug)
+        self.index.conn.commit()
+        return stats
 
     def ensure_index(self, progress: Callable[[str], None] | None = None) -> None:
         if not self.index.is_built:
@@ -156,17 +159,36 @@ class RepoRAG:
     def retrieve(self, question: str, use_llm: bool = True) -> EvidencePack:
         return self.retriever.retrieve(self.plan(question, use_llm), question)
 
+    def contextualize(self, question: str, history: list[tuple[str, str]]) -> str:
+        """Rewrite a follow-up ("why was it changed?") into a standalone question using earlier turns.
+
+        Only the question is rewritten; the answer is still built from freshly retrieved evidence alone.
+        """
+        if not history:
+            return question
+        turns = []
+        for q, a in history[-3:]:
+            turns.append(f"User: {q.strip()[:1000]}\nAssistant: {a.strip()[:2000]}")
+        rewritten = self.llm.rewrite("\n\n".join(turns), question).strip()
+        return rewritten or question
+
     def ask(self, question: str, *, use_llm: bool = True, judge: bool = True,
             progress: Callable[[str], None] | None = None) -> Result:
         if not question or not question.strip():
             raise ValueError("Question is empty.")
+        say = progress or (lambda _m: None)
         self.ensure_index(progress)
         if not use_llm:
+            say("Searching the commit history...")
             return self._extractive(question)
+        say("Planning the lookup...")
         pack = self.retrieve(question, use_llm=True)
+        say(f"Retrieved {len(pack.items)} commit(s); asking Claude to answer from them...")
         answer: Answer = self.llm.answer(question, pack.render())
+        say("Checking every citation against the repository...")
         verified = verify_answer(answer, pack, self.index, strict=not judge)
         if judge and verified.claims:
+            say(f"Fact-checking {len(verified.claims)} statement(s)...")
             verified = self._judge(verified, pack)
         return self._result(question, verified, pack)
 
