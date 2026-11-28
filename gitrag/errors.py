@@ -17,6 +17,22 @@ def describe_error(e: BaseException) -> str | None:
     if isinstance(e, GitError):
         return f"git error: {e}"
     try:
+        import openai
+    except ImportError:  # pragma: no cover
+        openai = None
+    if openai is not None and isinstance(e, openai.OpenAIError):
+        if isinstance(e, openai.AuthenticationError):
+            return "The OpenAI API key is missing or invalid. Set OPENAI_API_KEY, or switch to retrieval-only mode."
+        if isinstance(e, openai.RateLimitError):
+            return "Rate limited by the OpenAI API (or out of quota); try again shortly."
+        if isinstance(e, openai.NotFoundError):
+            return f"The OpenAI API did not find that model or endpoint: {e.message}"
+        if isinstance(e, openai.APIStatusError):
+            return f"The OpenAI API returned {e.status_code}: {e.message}"
+        if isinstance(e, openai.APIConnectionError):
+            return "Could not reach the OpenAI API."
+        return f"OpenAI error: {e}"
+    try:
         import anthropic
     except ImportError:  # pragma: no cover
         return None

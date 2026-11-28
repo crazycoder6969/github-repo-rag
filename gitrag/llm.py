@@ -129,6 +129,8 @@ class LLMBackend(Protocol):
 class ClaudeBackend:
     """Claude via the official Anthropic SDK (credentials resolved from the environment)."""
 
+    provider = "anthropic"
+
     def __init__(self, model: str = DEFAULT_MODEL, client=None, *, plan_effort: str = "low",
                  answer_effort: str = "high", judge_effort: str = "medium", max_tokens: int = 64_000):
         if client is None:
@@ -161,7 +163,8 @@ class ClaudeBackend:
         except TypeError as e:
             if "authentication" in str(e).lower():
                 raise LLMError("No Claude API credentials found. Set ANTHROPIC_API_KEY (or run `ant auth login`), "
-                               "or use retrieval-only mode (--no-llm) instead.") from e
+                               "set OPENAI_API_KEY and choose the OpenAI provider, or use retrieval-only mode "
+                               "(--no-llm) instead.") from e
             raise
         except ValidationError as e:
             # The SDK validates the JSON as soon as the text block closes, so truncated or malformed
@@ -211,3 +214,41 @@ def overview_text(ov: dict, slug: str) -> str:
         "frequent_authors": [a for a, _ in ov["top_authors"]],
         "recent_tags": ov["recent_tags"],
     }, ensure_ascii=False, indent=1)
+
+
+PROVIDERS = ("anthropic", "openai")
+
+
+def resolve_provider(provider: str | None = None, model: str | None = None) -> str:
+    """Pick the model provider: explicit choice, else $GITRAG_PROVIDER, else inferred from the model name
+    or from which API key is set (Anthropic first)."""
+    p = (provider or os.environ.get("GITRAG_PROVIDER") or "auto").strip().lower()
+    p = {"claude": "anthropic", "gpt": "openai", "chatgpt": "openai"}.get(p, p)
+    if p == "auto":
+        if model and model.lower().startswith("claude"):
+            return "anthropic"
+        if model and re.match(r"(gpt-|o\d)", model.lower()):
+            return "openai"
+        if os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN"):
+            return "anthropic"
+        if os.environ.get("OPENAI_API_KEY"):
+            return "openai"
+        return "anthropic"
+    if p not in PROVIDERS:
+        raise ValueError(f"Unknown provider {provider!r}; use one of: auto, {', '.join(PROVIDERS)}.")
+    return p
+
+
+def make_backend(provider: str | None = None, model: str | None = None):
+    """Construct the backend for a provider (credentials come from the environment)."""
+    p = resolve_provider(provider, model)
+    if p == "openai":
+        from .llm_openai import DEFAULT_OPENAI_MODEL, OpenAIBackend
+        return OpenAIBackend(model=model or DEFAULT_OPENAI_MODEL)
+    return ClaudeBackend(model=model or DEFAULT_MODEL)
+
+
+def configured_providers() -> dict[str, bool]:
+    """Which providers have an API key in the environment (values are never read beyond presence)."""
+    return {"anthropic": bool(os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN")),
+            "openai": bool(os.environ.get("OPENAI_API_KEY"))}

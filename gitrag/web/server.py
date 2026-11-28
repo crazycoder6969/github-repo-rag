@@ -24,6 +24,7 @@ from typing import Any, Callable
 from urllib.parse import parse_qs, urlsplit
 
 from ..errors import describe_error
+from ..llm import DEFAULT_MODEL, configured_providers, resolve_provider
 from ..rag import RepoRAG, default_home
 from ..urls import parse_github_url
 
@@ -55,16 +56,28 @@ class Job:
 
 class WebApp:
     def __init__(self, data_dir: str | Path | None = None, rag_factory: RagFactory | None = None,
-                 model: str | None = None):
+                 model: str | None = None, provider: str | None = None):
         self.data_dir = Path(data_dir or default_home())
         self.model = model
+        self.provider = provider
         self.rag_factory: RagFactory = rag_factory or self._default_factory
         self.jobs: dict[str, Job] = {}
         self.jobs_lock = threading.Lock()
         self.repo_locks: defaultdict[str, threading.Lock] = defaultdict(threading.Lock)
 
     def _default_factory(self, url: str, **kw) -> RepoRAG:
-        return RepoRAG(url, data_dir=self.data_dir, model=self.model, **kw)
+        provider = kw.pop("provider", None) or self.provider
+        # --model belongs to the provider it was given for; another provider uses its own default.
+        model = self.model if resolve_provider(self.provider, self.model) == resolve_provider(provider, None) else None
+        return RepoRAG(url, data_dir=self.data_dir, model=model, provider=provider, **kw)
+
+    def health(self) -> dict:
+        from ..llm_openai import DEFAULT_OPENAI_MODEL
+        default = resolve_provider(self.provider, self.model)
+        models = {"anthropic": DEFAULT_MODEL, "openai": DEFAULT_OPENAI_MODEL}
+        if self.model:
+            models[default] = self.model
+        return {"ok": True, "providers": configured_providers(), "default_provider": default, "models": models}
 
     # ------------------------------------------------------------------ jobs
     def submit(self, kind: str, repo: str, fn: Callable[[Job], Any]) -> Job:
@@ -135,8 +148,10 @@ class WebApp:
 
         return self.submit("index", ref.slug, work)
 
-    def start_ask(self, repo: str, question: str, history: list[dict], use_llm: bool, judge: bool) -> Job:
+    def start_ask(self, repo: str, question: str, history: list[dict], use_llm: bool, judge: bool,
+                  provider: str | None = None) -> Job:
         ref = parse_github_url(repo)
+        provider = resolve_provider(provider) if provider else None   # validates the name
         question = (question or "").strip()
         if not question:
             raise ValueError("Question is empty.")
@@ -146,7 +161,7 @@ class WebApp:
                  if isinstance(h, dict) and h.get("question")]
 
         def work(job: Job) -> dict:
-            rag = self.rag_factory(ref.slug)
+            rag = self.rag_factory(ref.slug, provider=provider) if provider else self.rag_factory(ref.slug)
             try:
                 if not rag.index.is_built:
                     raise ValueError(f"{ref.slug} is not indexed yet. Load it first.")
@@ -244,7 +259,7 @@ class Handler(BaseHTTPRequestHandler):
             job = self.app.job(m.group(1))
             return self._json(200, job.view()) if job else self._error(404, "No such job.")
         if path == "/api/health":
-            return self._json(200, {"ok": True})
+            return self._json(200, self.app.health())
         if path == "/api/info":
             repo = (parse_qs(parts.query).get("repo") or [""])[0]
             try:
@@ -286,7 +301,8 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/ask":
                 history = body.get("history") if isinstance(body.get("history"), list) else []
                 job = self.app.start_ask(str(body.get("repo", "")), str(body.get("question", "")), history,
-                                         bool(body.get("use_llm", True)), bool(body.get("judge", True)))
+                                         bool(body.get("use_llm", True)), bool(body.get("judge", True)),
+                                         str(body["provider"]) if body.get("provider") else None)
             else:
                 return self._error(404, "Not found.")
         except Exception as e:  # noqa: BLE001 - validation errors before the job starts
@@ -315,8 +331,12 @@ def make_server(host: str = "127.0.0.1", port: int = 8765, app: WebApp | None = 
 
 
 def serve(host: str = "127.0.0.1", port: int = 8765, data_dir: str | None = None, model: str | None = None,
-          open_browser: bool = False) -> None:
-    server = make_server(host, port, WebApp(data_dir=data_dir, model=model))
+          provider: str | None = None, open_browser: bool = False) -> None:
+    app = WebApp(data_dir=data_dir, model=model, provider=provider)
+    server = make_server(host, port, app)
+    h = app.health()
+    keys = ", ".join(p for p, ok in h["providers"].items() if ok) or "none (retrieval-only mode still works)"
+    print(f"Default model: {h['models'][h['default_provider']]} ({h['default_provider']}). API keys found: {keys}.")
     url = f"http://{'localhost' if host in _LOOPBACK else host}:{server.server_address[1]}/"
     print(f"gitrag web UI running at {url}  (Ctrl-C to stop)", flush=True)
     if host not in _LOOPBACK:

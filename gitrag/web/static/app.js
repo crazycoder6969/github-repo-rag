@@ -4,7 +4,7 @@
 // commit messages, file names and author names are untrusted input.
 
 const $ = (id) => document.getElementById(id);
-const state = { repo: null, info: null, history: [], busy: false };
+const state = { repo: null, info: null, history: [], busy: false, health: null };
 
 function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
@@ -181,7 +181,7 @@ async function ask(question) {
   try {
     const { job } = await api("/api/ask", {
       repo: state.repo, question, history: state.history.slice(-3),
-      use_llm: $("use-llm").checked, judge: $("judge").checked,
+      use_llm: $("use-llm").checked, judge: $("judge").checked, provider: $("provider").value,
     });
     const done = await pollJob(job, (j) => { if (j.log.length) stage.textContent = j.log[j.log.length - 1]; });
     if (done.status === "error") throw new Error(done.error);
@@ -208,7 +208,7 @@ function renderAnswer(r, elapsed) {
   const out = [];
   const [cls, label] = badgeFor(r);
   out.push(el("div", { class: "meta-row" }, el("span", { class: `badge ${cls}`, text: label }),
-    el("span", { class: "muted", text: `${elapsed}s` })));
+    el("span", { class: "muted", text: r.answered_by ? `${elapsed}s · written by ${r.answered_by}, checked against the repository` : `${elapsed}s` })));
   if (r.interpreted_as) out.push(el("div", { class: "interpreted", text: `Interpreted as: “${r.interpreted_as}”` }));
 
   const urlFor = (sha) => (r.sources.find((s) => s.sha === sha) || {}).url || `https://github.com/${r.repository}/commit/${sha}`;
@@ -285,7 +285,38 @@ $("question").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("ask-form").requestSubmit(); }
 });
 $("new-chat").addEventListener("click", newChat);
-$("use-llm").addEventListener("change", () => { $("judge").disabled = !$("use-llm").checked; });
+function updateModelControls() {
+  const on = $("use-llm").checked;
+  $("judge").disabled = !on;
+  $("provider").disabled = !on;
+  const h = state.health, p = $("provider").value, hint = $("key-hint");
+  if (!h || !on) { hint.hidden = true; return; }
+  const envVar = p === "openai" ? "OPENAI_API_KEY" : "ANTHROPIC_API_KEY";
+  hint.hidden = false;
+  hint.className = h.providers[p] ? "hint" : "hint warn-text";
+  hint.textContent = h.providers[p]
+    ? `Using ${h.models[p]}. API key found.`
+    : p === "anthropic"
+      ? `Using ${h.models[p]}. No ${envVar} is set where the server runs; unless you signed in with \`ant auth login\`, set it and restart \`gitrag serve\`.`
+      : `Using ${h.models[p]}. No ${envVar} is set where the server runs, so answers will fail until you set it and restart \`gitrag serve\`.`;
+}
+
+async function loadHealth() {
+  try {
+    state.health = await api("/api/health");
+    for (const opt of $("provider").options) {
+      const model = state.health.models[opt.value];
+      opt.textContent = `${opt.value === "openai" ? "OpenAI" : "Claude (Anthropic)"} · ${model}`;
+    }
+    const saved = store.get("gitrag:provider");
+    $("provider").value = saved && saved in state.health.models ? saved : state.health.default_provider;
+  } catch { /* older server */ }
+  updateModelControls();
+}
+
+$("use-llm").addEventListener("change", updateModelControls);
+$("provider").addEventListener("change", () => { store.set("gitrag:provider", $("provider").value); updateModelControls(); });
+loadHealth();
 
 refreshRecent();
 const last = store.get("gitrag:lastRepo");

@@ -36,6 +36,7 @@ class Result:
     extractive: list[dict] = field(default_factory=list)
     plan: RetrievalPlan | None = None
     notes: list[str] = field(default_factory=list)
+    answered_by: str | None = None             # e.g. "claude-opus-5-5 (anthropic)"
 
     # ------------------------------------------------------------- rendering
     def to_text(self, *, show_evidence: bool = False, verbose: bool = False) -> str:
@@ -91,6 +92,9 @@ class Result:
                 for d in self.dropped:
                     out.append(f"  removed: {d.text}")
                     out += [f"      reason: {r}" for r in d.reasons]
+        if self.answered_by:
+            out.append("")
+            out.append(f"(written by {self.answered_by}; every statement above was checked against the repository)")
         return "\n".join(out)
 
     def to_json(self) -> str:
@@ -107,12 +111,14 @@ class Result:
             "removed_unverifiable": [vars(d) for d in self.dropped],
             "plan": self.plan.model_dump() if self.plan else None,
             "notes": self.notes,
+            "answered_by": self.answered_by,
         }, indent=2, ensure_ascii=False)
 
 
 class RepoRAG:
     def __init__(self, url: str, data_dir: str | Path | None = None, *, all_branches: bool = False,
-                 llm: LLMBackend | None = None, model: str | None = None, limits: DiffLimits | None = None,
+                 llm: LLMBackend | None = None, model: str | None = None, provider: str | None = None,
+                 limits: DiffLimits | None = None,
                  max_commits: int = 15, char_budget: int = 60_000, _remote: str | None = None):
         self.repo = parse_github_url(url)
         self.home = Path(data_dir or default_home()) / self.repo.storage_key
@@ -122,6 +128,7 @@ class RepoRAG:
         self.limits = limits or DiffLimits()
         self._llm = llm
         self._model = model
+        self._provider = provider
         self._remote = _remote or self.repo.clone_url
         self.retriever = Retriever(self.index, self.git_dir, self.repo.slug, max_commits, char_budget)
 
@@ -144,8 +151,8 @@ class RepoRAG:
     @property
     def llm(self) -> LLMBackend:
         if self._llm is None:
-            from .llm import DEFAULT_MODEL, ClaudeBackend
-            self._llm = ClaudeBackend(model=self._model or DEFAULT_MODEL)
+            from .llm import make_backend
+            self._llm = make_backend(self._provider, self._model)
         return self._llm
 
     # ------------------------------------------------------------- querying
@@ -245,8 +252,10 @@ class RepoRAG:
                         lst.append(x.path)
         seq = {s: self.index.commit(s)["seq"] for s in cited}
         sources = [self._source(s, cited[s]) for s in sorted(cited, key=lambda s: seq[s])]
+        model, provider = getattr(self.llm, "model", None), getattr(self.llm, "provider", None)
+        answered_by = f"{model} ({provider})" if model and provider else model
         return Result(question, self.repo, "verified", v.status, claims=v.claims, gaps=v.gaps, dropped=v.dropped,
-                      sources=sources, plan=pack.plan, notes=pack.notes)
+                      sources=sources, plan=pack.plan, notes=pack.notes, answered_by=answered_by)
 
     def _extractive(self, question: str) -> Result:
         pack = self.retrieve(question, use_llm=False)

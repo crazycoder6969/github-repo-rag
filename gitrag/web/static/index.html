@@ -36,9 +36,18 @@
 
     <section class="card">
       <h2 class="label">Answer mode</h2>
-      <label class="check"><input type="checkbox" id="use-llm" checked> Use Claude (cited, verified answers)</label>
+      <label class="check"><input type="checkbox" id="use-llm" checked> Use an AI model (cited, verified answers)</label>
+      <label class="select-row" for="provider">
+        <span>Model</span>
+        <select id="provider">
+          <option value="anthropic">Claude (Anthropic)</option>
+          <option value="openai">OpenAI</option>
+        </select>
+      </label>
+      <p id="key-hint" class="hint" hidden></p>
       <label class="check"><input type="checkbox" id="judge" checked> Fact-check pass</label>
-      <p class="hint">With Claude off, gitrag only lists the matching commits word for word. Nothing is generated.</p>
+      <p class="hint">Whichever model writes the answer, every statement is checked against the repository.
+        With the model off, gitrag only lists the matching commits word for word.</p>
     </section>
 
     <section class="card" id="recent-card" hidden>

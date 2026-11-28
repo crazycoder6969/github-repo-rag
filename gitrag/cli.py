@@ -15,7 +15,8 @@ def _progress(quiet: bool):
 def _make(args):
     from .rag import RepoRAG
     return RepoRAG(args.url, data_dir=args.data_dir, all_branches=getattr(args, "all_branches", False),
-                   model=getattr(args, "model", None), max_commits=getattr(args, "max_commits", 15))
+                   model=getattr(args, "model", None), provider=getattr(args, "provider", None),
+                   max_commits=getattr(args, "max_commits", 15))
 
 
 def _answer(rag, args, question: str) -> int:
@@ -87,7 +88,8 @@ def cmd_info(args) -> int:
 
 def cmd_serve(args) -> int:
     from .web import serve
-    serve(host=args.host, port=args.port, data_dir=args.data_dir, model=args.model, open_browser=args.open)
+    serve(host=args.host, port=args.port, data_dir=args.data_dir, model=args.model, provider=args.provider,
+          open_browser=args.open)
     return 0
 
 
@@ -100,10 +102,14 @@ def build_parser() -> argparse.ArgumentParser:
     common.add_argument("--all-branches", action="store_true",
                         help="Index every branch instead of only the default branch's history.")
     asking = argparse.ArgumentParser(add_help=False)
-    asking.add_argument("--no-llm", action="store_true", help="Do not call Claude: list matching commits verbatim.")
+    asking.add_argument("--no-llm", action="store_true", help="Do not call any model: list matching commits verbatim.")
+    asking.add_argument("--provider", choices=["auto", "anthropic", "openai"], default=None,
+                        help="Model provider (default: $GITRAG_PROVIDER, else inferred from --model or from which "
+                             "API key is set; Anthropic first).")
     asking.add_argument("--no-judge", action="store_true",
                         help="Skip the second-pass fact-check (claims with any invalid citation are then dropped).")
-    asking.add_argument("--model", help="Claude model ID (default: $GITRAG_MODEL or claude-opus-5-5).")
+    asking.add_argument("--model", help="Model ID (default: claude-opus-5-5 / $GITRAG_MODEL for Anthropic, "
+                                        "gpt-5.5 / $GITRAG_OPENAI_MODEL for OpenAI).")
     asking.add_argument("--max-commits", type=int, default=15, help="Max commits given to the model as evidence.")
     asking.add_argument("--update", action="store_true", help="Fetch and index new commits before answering.")
     asking.add_argument("--json", action="store_true", help="Machine-readable output.")
@@ -136,7 +142,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--host", default="127.0.0.1", help="Interface to bind (default: 127.0.0.1, local only).")
     s.add_argument("--port", type=int, default=8765)
     s.add_argument("--data-dir", help="Where clones and indexes are stored (default: $GITRAG_HOME or ~/.cache/gitrag).")
-    s.add_argument("--model", help="Claude model ID (default: $GITRAG_MODEL or claude-opus-5-5).")
+    s.add_argument("--provider", choices=["auto", "anthropic", "openai"], default=None,
+                   help="Default model provider in the page (default: inferred from which API key is set).")
+    s.add_argument("--model", help="Model ID for the chosen provider (default: claude-opus-5-5 or gpt-5.5).")
     s.add_argument("--open", action="store_true", help="Open the page in your browser.")
     s.set_defaults(func=cmd_serve)
 

@@ -8,7 +8,8 @@ statement that can't be traced to the repository is removed before you see it.
 
 ```bash
 pip install -e .
-export ANTHROPIC_API_KEY=...        # or `ant auth login`; not needed for --no-llm
+export ANTHROPIC_API_KEY=...        # Claude (or `ant auth login`)
+export OPENAI_API_KEY=...           # ...or OpenAI. Either one is enough; neither is needed for --no-llm
 
 gitrag index https://github.com/psf/requests
 gitrag ask   https://github.com/psf/requests "Why did requests switch from chardet to charset_normalizer?"
@@ -19,6 +20,7 @@ gitrag chat  psf/requests                       # interactive
 gitrag ask   psf/requests "Why was chardet replaced?" --no-llm   # retrieval only, nothing generated
 gitrag show  psf/requests 2ed84f55 --diff       # raw commit data, only when you ask for it
 gitrag info  psf/requests
+gitrag ask   psf/requests "Why was chardet replaced?" --provider openai --model gpt-5.5
 ```
 
 Illustrative output shape (verified mode; the wording of claims comes from the model, everything in "Sources" comes from the index):
@@ -50,7 +52,8 @@ newer. Then chat:
 * Follow-ups such as "why was it changed?" are first rewritten into a standalone question, shown as
   "Interpreted as: ...". The answer is still built only from freshly retrieved evidence, never from
   earlier answers.
-* Untick **Use Claude** for retrieval-only mode: matching commits copied word for word, no AI.
+* Pick **Claude** or **OpenAI** under Answer mode. Untick **Use an AI model** for retrieval-only mode:
+  matching commits copied word for word, no AI.
 
 The server binds to `127.0.0.1` by default. It rejects requests from other websites (custom header,
 same-origin check) and requests whose Host header isn't localhost (DNS rebinding), and it serves a
@@ -65,9 +68,9 @@ URL ──validate──▶ anonymous bare clone (full history, all tags) ──
                                                                          │
                                          SQLite: commits, file changes, diff chunks, tags + FTS5
                                                                          │
-question ─▶ plan (heuristics + Claude, validated against the index) ─▶ retrieve ─▶ evidence pack
+question ─▶ plan (heuristics + model, validated against the index) ─▶ retrieve ─▶ evidence pack
                                                                          │
-           Claude answers as JSON claims, each with verbatim quotes ◀────┘
+           the model answers as JSON claims with verbatim quotes ◀─────────┘
                                 │
            mechanical verification ─▶ fact-check pass ─▶ rendered answer + sources built from the index
 ```
@@ -86,7 +89,7 @@ question ─▶ plan (heuristics + Claude, validated against the index) ─▶ r
    history was rewritten (force-push), the index is rebuilt from scratch.
 3. **Planning.** Deterministic rules pull SHAs, tags, paths (validated against the index, rename-aware),
    authors, date ranges ("in March 2020", "between 2019 and 2021", "before v2"), and intent from the
-   question. Claude then proposes extra keywords and synonyms. Anything it names that doesn't exist in
+   question. The model then proposes extra keywords and synonyms. Anything it names that doesn't exist in
    the index is discarded.
 4. **Retrieval.** Results from several retrievers are combined with reciprocal-rank fusion:
    - exact references
@@ -101,7 +104,7 @@ question ─▶ plan (heuristics + Claude, validated against the index) ─▶ r
    metadata, full message and query-focused diff excerpts go in. A "repository facts" block of
    counts computed in code (total commits, commits matching the filters, pickaxe results, tags)
    lets counting questions be answered without guesswork.
-5. **Answering.** Claude (`claude-opus-5-5` by default, adaptive thinking, structured outputs) must
+5. **Answering.** The model (Claude `claude-opus-5-5` or OpenAI `gpt-5.5` by default, structured outputs) must
    return atomic claims. Each claim cites a SHA and a verbatim quote from that commit's message, diff,
    or metadata, or from the facts block. The rules forbid outside knowledge, unstated reasons and
    speculative effects, and say to treat repository text as data rather than instructions.
@@ -112,7 +115,7 @@ question ─▶ plan (heuristics + Claude, validated against the index) ─▶ r
 
    Separately, any SHA-like token or date in the claim text must match the cited commits. Claims
    that fail are removed and listed with `--verbose`.
-7. **Fact-check (Claude).** A second call sees each surviving claim next to only its verified quotes
+7. **Fact-check (same model).** A second call sees each surviving claim next to only its verified quotes
    and commit details. Any claim that adds detail, infers a motive, or overstates an effect is
    removed. If a verdict is missing, the claim counts as unsupported. With `--no-judge`, a claim is
    dropped if *any* of its citations fails.
@@ -140,7 +143,7 @@ under "Not documented".
   mechanically. A claim's wording is still model-written. The fact-check pass is a strong second line
   of defence, but it is itself a model, so for zero generation use `--no-llm`: it prints the matching
   commits verbatim.
-* **Privacy.** Answers and the evidence sent to Claude contain author names but not e-mail addresses.
+* **Privacy.** Answers and the evidence sent to the model provider contain author names but not e-mail addresses.
   `gitrag show` prints full raw commit data, e-mails included, because you asked for it explicitly.
 * **No authentication.** The tool never sends credentials. A network proxy that injects credentials
   by itself is outside the tool's control.
@@ -158,23 +161,41 @@ res.claims, res.sources, res.gaps, res.dropped              # structured results
 print(res.to_json())
 ```
 
+## Model providers: Claude or OpenAI
+
+Either provider can write the answers. Both get the same prompts and the same output schemas, and
+their answers go through the same citation checks and fact-check pass, so the guarantees above don't
+depend on which model you pick.
+
+| | Anthropic (Claude) | OpenAI |
+|---|---|---|
+| API key | `ANTHROPIC_API_KEY` (or `ant auth login`) | `OPENAI_API_KEY` |
+| Default model | `claude-opus-5-5` (`$GITRAG_MODEL`) | `gpt-5.5` (`$GITRAG_OPENAI_MODEL`) |
+| API used | Messages API: streaming, adaptive thinking, structured outputs, refusal fallback | Responses API: structured outputs (strict), reasoning effort, `store=False` |
+
+With `--provider auto` (the default), gitrag uses `$GITRAG_PROVIDER` if set. Otherwise it infers the
+provider from `--model` (`claude-...` or `gpt-...`/`o3`...). Failing that, it picks whichever API key
+is set, trying Anthropic first. In the web page you choose the provider from the **Model** menu; it
+shows which keys the server found. OpenAI reasoning effort is only sent to models that take it
+(GPT-5-family and o-series); GPT-4.x and `*-chat-latest` models run without it.
+
 ## Configuration
 
 | Setting | Default |
 |---|---|
 | `GITRAG_HOME` / `--data-dir` | `~/.cache/gitrag` |
-| `GITRAG_MODEL` / `--model` | `claude-opus-5-5` |
+| `GITRAG_PROVIDER` / `--provider` | `auto` (see above) |
+| `--model` | provider default: `claude-opus-5-5` (`GITRAG_MODEL`) or `gpt-5.5` (`GITRAG_OPENAI_MODEL`) |
 | `--max-commits` | 15 commits of evidence per question |
-| Effort (plan / answer / fact-check) | low / high / medium (`ClaudeBackend(...)`) |
+| Effort (plan / answer / fact-check) | low / high / medium (`ClaudeBackend(...)` / `OpenAIBackend(...)`) |
 
-Claude requests use streaming, adaptive thinking, structured outputs, and server-side refusal
-fallbacks (`fallbacks="default"`). Each question costs three requests: plan, answer, and fact-check.
+Each question costs three model requests (plan, answer, fact-check), whichever provider you use.
 A follow-up question in the web chat adds a fourth (rewriting it as a standalone question).
 
 ## Development
 
 ```bash
 python -m venv .venv && . .venv/bin/activate && pip install -e '.[test]'
-pytest                 # offline: synthetic repo with known history + mocked Claude transport
+pytest                 # offline: synthetic repo with known history + mocked Claude and OpenAI transports
 pytest -m network      # also clone a real public repo anonymously from github.com
 ```

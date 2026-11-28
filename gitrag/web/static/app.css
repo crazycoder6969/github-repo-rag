@@ -102,6 +102,13 @@ input[type="text"]:focus, textarea:focus { border-color: var(--accent); box-shad
 .check { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 14px; color: var(--text); cursor: pointer; }
 .check input { accent-color: var(--accent); width: 16px; height: 16px; }
 .hint { color: var(--muted); font-size: 12.5px; margin: 10px 0 0; }
+.hint.warn-text { color: var(--warn); }
+.select-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; font-size: 14px; }
+.select-row select {
+  flex: 1; min-width: 0; background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+  border-radius: 9px; padding: 7px 9px; font: inherit;
+}
+.select-row select:disabled { opacity: .55; }
 
 button { cursor: pointer; border-radius: 9px; border: 1px solid var(--border); background: var(--panel); padding: 8px 14px; }
 button.primary { background: var(--accent); color: var(--accent-text); border-color: transparent; font-weight: 600; }

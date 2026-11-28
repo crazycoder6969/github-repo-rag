@@ -32,7 +32,10 @@ def server(demo_repo, tmp_path):
         return "Why does load_config return an empty dict for an empty config file?"
     llm.rewrite = rewrite
 
+    llm.factory_kwargs = []
+
     def factory(url, **kw):
+        llm.factory_kwargs.append(dict(kw))
         return RepoRAG("https://github.com/demo/demo", data_dir=tmp_path, llm=llm, _remote=demo_repo["repo"], **kw)
 
     srv = make_server("127.0.0.1", 0, WebApp(data_dir=tmp_path, rag_factory=factory))
@@ -130,3 +133,16 @@ def test_ask_before_indexing_reports_error(server):
     _, _, body = call(base, "/api/ask", {"repo": "demo/demo", "question": "Anything?"})
     job = wait(base, json.loads(body)["job"])
     assert job["status"] == "error" and "not indexed yet" in job["error"]
+
+
+def test_health_and_provider_passthrough(server, monkeypatch):
+    base, llm, _ = server
+    h = json.loads(call(base, "/api/health")[2])
+    assert set(h["providers"]) == {"anthropic", "openai"} and h["default_provider"] in ("anthropic", "openai")
+    assert h["models"]["openai"] and h["models"]["anthropic"]
+    wait(base, json.loads(call(base, "/api/index", {"url": "demo/demo"})[2])["job"])
+    _, _, body = call(base, "/api/ask", {"repo": "demo/demo", "question": "Empty config file?", "provider": "openai"})
+    r = wait(base, json.loads(body)["job"])["result"]
+    assert {"provider": "openai"} in llm.factory_kwargs
+    assert r["mode"] == "verified"
+    assert call(base, "/api/ask", {"repo": "demo/demo", "question": "x", "provider": "mistral"})[0] == 400
