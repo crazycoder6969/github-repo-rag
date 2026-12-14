@@ -161,6 +161,15 @@ res.claims, res.sources, res.gaps, res.dropped              # structured results
 print(res.to_json())
 ```
 
+## Kaggle (or any Jupyter notebook)
+
+Import [`kaggle/gitrag_kaggle.ipynb`](kaggle/gitrag_kaggle.ipynb) into Kaggle (**File → Import Notebook**),
+turn **Internet on**, add your key under **Add-ons → Secrets** (`OPENAI_API_KEY` or `ANTHROPIC_API_KEY`),
+and set **Persistence → Files only**. Then **Run All**. The code, the Python packages and every
+repository index are kept in `/kaggle/working`. After the first session, setup takes a few seconds,
+and repositories you loaded before open without re-cloning. The chat runs inside the notebook
+(`from gitrag.notebook import chat; chat()`), because Kaggle can't open a localhost page.
+
 ## Model providers: Claude or OpenAI
 
 Either provider can write the answers. Both get the same prompts and the same output schemas, and
